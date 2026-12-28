@@ -2,10 +2,14 @@ package controllers
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"text/template"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -262,37 +266,48 @@ func (c *CertificatesController) saveClientConfig(keysPath string, name string) 
 	cfg.CustomConfTwo = ovClientConfig.CustomConfTwo
 	cfg.CustomConfThree = ovClientConfig.CustomConfThree
 
+	// ca
 	ca, err := os.ReadFile(filepath.Join(keysPathCa, "ca.crt"))
 	if err != nil {
 		return "", err
 	}
-	cfg.Ca = string(ca)
-
-	ta, err := os.ReadFile(filepath.Join(keysPathCa, "ta.key"))
+	cfg.Ca, err = pemBlockOnly(ca, "ca certificate")
 	if err != nil {
 		return "", err
 	}
-	cfg.Ta = string(ta)
 
+	// client cert
 	cert, err := os.ReadFile(filepath.Join(keysPath, name+".crt"))
 	if err != nil {
 		return "", err
 	}
-	cfg.Cert = string(cert)
+	cfg.Cert, err = pemBlockOnly(cert, "client certificate")
+	if err != nil {
+		return "", err
+	}
 
+	// client key
 	keysPathKey := filepath.Join(state.GlobalCfg.OVConfigPath, "pki/private")
 	key, err := os.ReadFile(filepath.Join(keysPathKey, name+".key"))
 	if err != nil {
 		return "", err
 	}
-	cfg.Key = string(key)
+	cfg.Key, err = normalizePrivateKey(key)
+	if err != nil {
+		return "", err
+	}
 
+	// tls-crypt from server config TLSControlChannel
 	serverConfig := models.OVConfig{Profile: "default"}
-	_ = serverConfig.Read("Profile")
+	if err := serverConfig.Read("Profile"); err != nil {
+		return "", err
+	}
+	cfg.Ta, err = taFromServerConfig(serverConfig, keysPathCa)
+	if err != nil {
+		return "", err
+	}
+
 	cfg.Port = serverConfig.Port
-	// cfg.Proto = serverConfig.Proto   //Now getting it from client config
-	// cfg.Auth = serverConfig.Auth     //Now getting it from client config
-	// cfg.Cipher = serverConfig.Cipher //Now getting it from client config
 
 	destPath := filepath.Join(state.GlobalCfg.OVConfigPath, "clients", name+".ovpn")
 	if err := SaveToFile(filepath.Join(c.ConfigDir, "openvpn-client-config.tpl"), cfg, destPath); err != nil {
@@ -301,6 +316,53 @@ func (c *CertificatesController) saveClientConfig(keysPath string, name string) 
 	}
 
 	return destPath, nil
+}
+
+// pemBlockOnly extracts the first PEM block from data, stripping any
+// surrounding text. Returns an error if no PEM block is found.
+func pemBlockOnly(data []byte, what string) ([]byte, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("no PEM block found in %s", what)
+	}
+	return pem.EncodeToMemory(block), nil
+}
+
+// normalizePrivateKey converts a PKCS#8 EC private key to "EC PRIVATE KEY"
+// PEM. Any other key type (already EC, PKCS#1 RSA, parse failure, no PEM
+// block) is returned byte-identical unchanged.
+func normalizePrivateKey(data []byte) ([]byte, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return data, nil
+	}
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return data, nil
+	}
+	if ek, ok := key.(*ecdsa.PrivateKey); ok {
+		ecDer, err := x509.MarshalECPrivateKey(ek)
+		if err != nil {
+			return nil, err
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDer}), nil
+	}
+	return data, nil
+}
+
+// taFromServerConfig returns the ta.key contents when TLSControlChannel is a
+// real tls-crypt reference. Empty or "# ..." values mean unset: returns ""
+// without reading pki/ta.key (no error when missing).
+func taFromServerConfig(serverConfig models.OVConfig, pkiDir string) (string, error) {
+	tcc := strings.TrimSpace(serverConfig.TLSControlChannel)
+	if tcc == "" || strings.HasPrefix(tcc, "#") {
+		return "", nil
+	}
+	ta, err := os.ReadFile(filepath.Join(pkiDir, "ta.key"))
+	if err != nil {
+		return "", err
+	}
+	return string(ta), nil
 }
 
 func GetText(tpl string, c clientconfig.Config) (string, error) {
@@ -328,5 +390,10 @@ func SaveToFile(tplPath string, c clientconfig.Config, destPath string) error {
 		return err
 	}
 
-	return os.WriteFile(destPath, []byte(str), 0644)
+	tmpPath := destPath + ".tmp"
+	if err := os.WriteFile(tmpPath, []byte(str), 0644); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return os.Rename(tmpPath, destPath)
 }
