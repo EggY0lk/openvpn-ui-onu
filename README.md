@@ -1,14 +1,77 @@
-# OpenVPN UI
+# OpenVPN UI — fork of d3vilh/openvpn-ui
 
 OpenVPN server web administration interface.
 
 Quick to deploy and easy to use, makes work with small OpenVPN environments a breeze.
 
-<img src="https://raw.githubusercontent.com/d3vilh/openvpn-ui/main/docs/images/OpenVPN-UI-Home.png" alt="Openvpn-ui home screen"/>
+This repository is a fork of [d3vilh/openvpn-ui](https://github.com/d3vilh/openvpn-ui), adapted so that the `.ovpn` client profiles it generates are accepted unedited by a TP-Link ONU's VPN client. The upstream module paths (`d3vilh/openvpn-ui`) are intentionally left untouched in `go.mod`, `build.sh`, the Dockerfiles and the Go source; only this README is fork-specific.
 
-[![latest version](https://img.shields.io/github/v/release/d3vilh/openvpn-ui?color=%2344cc11&label=LATEST%20RELEASE&style=flat-square&logo=Github)](https://github.com/d3vilh/openvpn-ui/releases/latest) [![Docker Image Version (tag latest semver)](https://img.shields.io/docker/v/d3vilh/openvpn-ui/latest?logo=docker&label=DOCKER%20IMAGE&color=2344cc11&style=flat-square&logoColor=white)](https://hub.docker.com/r/d3vilh/openvpn-ui) ![Docker Image Size (tag)](https://img.shields.io/docker/image-size/d3vilh/openvpn-ui/latest?logo=Docker&color=2344cc11&label=IMAGE%20SIZE&style=flat-square&logoColor=white)
+## Purpose
 
-[![latest version](https://img.shields.io/github/v/release/d3vilh/openvpn-server?color=%2344cc11&label=OpenVPN-SERVER&style=flat-square&logo=Github)](https://github.com/d3vilh/openvpn-server)  [![Docker Image Version (tag latest semver)](https://img.shields.io/docker/v/d3vilh/openvpn-server/latest?style=flat-square&logo=docker&logoColor=white&label=OpenVPN-SERVER%20IMAGE&color=2344cc11)](https://hub.docker.com/r/d3vilh/openvpn-server)
+OpenVPN UI generates `.ovpn` client configuration files that a TP-Link ONU's built-in VPN client can import and connect with, without manual editing. The upstream project targets general-purpose OpenVPN servers; this fork tailors the emitted client config (template layout, key encoding, TLS options) to what TP-Link ONUs accept.
+
+## LICENSE
+
+This project is released under the [MIT License](LICENSE). The original code remains the work of its authors; this fork only changes client-profile generation. Copyright and attribution for the original project are retained below.
+
+## Credits
+
+This fork builds on [d3vilh/openvpn-ui](https://github.com/d3vilh/openvpn-ui) by Adam Wałach and d3vilh (Mr.Philipp), which in turn is based on the original [OpenVPN-WEB-UI](https://github.com/adamwalach/openvpn-web-ui) by @adamwalach.
+
+Kudos to @adamwalach for development of the original OpenVPN-WEB-UI project which was used as the solid foundation for OpenVPN UI.
+
+## Changes from upstream
+
+- `ca`/`cert` blocks contain PEM blocks only (`pem.Decode` + `pem.EncodeToMemory`, no text dump).
+- PKCS8 EC keys are converted to `EC PRIVATE KEY` via `x509.MarshalECPrivateKey`; other key types are unchanged.
+- `<tls-crypt>` is included only when enabled in the server config (`TLSControlChannel` empty or `#` → omitted; `pki/ta.key` is not required).
+- Template layout changed; `user`/`group` removed from client files.
+- Tests added.
+
+## Usage
+
+Build the UI image locally:
+
+```shell
+cd build
+./build.sh
+```
+
+`build/build.sh` produces the image tagged `local/openvpn-ui`. It edits the `Dockerfile` and `Dockerfile-beego` in place (substituting the base image for your architecture), so **do not commit those Dockerfiles** — they are regenerated on every build.
+
+Use `local/openvpn-ui` for the `openvpn-ui` service only. The OpenVPN server itself stays on `d3vilh/openvpn-server`. Do not pull or deploy `d3vilh/openvpn-ui`; build `local/openvpn-ui` from this fork instead.
+
+## TP-Link ONU setup
+
+In `config/easy-rsa.vars`:
+
+```shell
+set_var EASYRSA_ALGO ec
+set_var EASYRSA_CURVE prime256v1
+```
+
+Server settings:
+- `dh none`
+- `tls-crypt` commented out (per server, not per client)
+- `cipher AES-128-GCM`
+- `auth SHA512`
+
+Notes:
+- Changing the PKI invalidates all existing clients.
+- Turn off any VPN server built into the router before running OpenVPN here.
+- Forward UDP 1194 to the ONU.
+- Use DDNS if the ONU's public IP changes.
+
+## Limitations
+
+- No `tls-crypt`, so the public UDP port has less protection.
+- `tls-crypt` is per server, not per client.
+- RSA files failed to upload in our tests; use EC P-256 keys.
+- `user`/`group` no longer appear in client files.
+- Only tested on one TP-Link ONU setup:
+
+  - Model: `<placeholder>`
+  - Firmware: `<placeholder>`
 
 ## Features
 
@@ -32,8 +95,7 @@ Quick to deploy and easy to use, makes work with small OpenVPN environments a br
   * Openssl 3.X
   * OpenVPN 2.5.8 Server is fully compatible
     * Compatible OpenVPN Server images can be found on Docker Hub - [d3vilh/openvpn-server:latest](https://hub.docker.com/r/d3vilh/openvpn-server)
-    * As well as Openvpn-UI itself - [d3vilh/openvpn-ui:latest](https://hub.docker.com/r/d3vilh/openvpn-ui)
-* Support any architecture, ready images for AMD64 and ARM [available on Docker Hub](https://hub.docker.com/r/d3vilh/openvpn-ui).
+* Support any architecture, ready images for AMD64 and ARM.
 
 Part of following projects:
 * [Openvpn-aws](https://github.com/d3vilh/openvpn-aws) OpenVPN and OpenVPN-UI for any Cloud, VM or x86 bare metal server.
@@ -42,34 +104,42 @@ Part of following projects:
 ## Installation
 For the best experience, it is recommended to deploy it within a Docker environment consisting of two distinct containers:
  - The [`d3vilh/openvpn-server`](https://github.com/d3vilh/openvpn-server) Back-End container (openvpn) for running OpenVPN server.
- - OpenVPN UI Front-End container (openvpn-ui) for efficient management of the OpenVPN server environment.
+ - OpenVPN UI Front-End container (openvpn-ui) for efficient management of the OpenVPN server environment. Build the UI image with `build/build.sh` as `local/openvpn-ui`; do not pull `d3vilh/openvpn-ui`.
 
 However it works fine as standalone application with standalone OpenVPN server as well.
 ### Intel x86 and AMD64 platforms
 You can run both containers from the official [openvpn-server](https://github.com/d3vilh/openvpn-server) repository, `docker-compose-openvpnui.yml`.
 It includes all the files in its main directory. 
 
+
 For automated installation on baremetal x86-64 servers, Cloud or VM installation, please use [openvpn-aws](https://github.com/d3vilh/openvpn-aws) project.
 It, as well, includes all the necessary scripts for easy installation of OpenVPN-UI and OpenVPN server on any x86-64 platform.
+
 
 ### Raspberry-pi and other ARM platforms
 For Raspberry-Pi and other ARM devices, consider [Raspberry-Gateway](https://github.com/d3vilh/raspberry-gateway) project.
 It has all the necessary scripts for easy installation and lot of additional features.
 
+
 You can run both containers from the [openvpn-server](https://github.com/d3vilh/openvpn-server) repository as well (use `docker-compose-openvpnui.yml`).
 It includes all the files in its main directory, as well. 
 
+
 ### Manual installation
+|
+
 
   <details>
     <summary>With Docker-compose</summary>
 
+
 #### Running this image with `docker-compose.yml` file
+
 
 ```yaml
     openvpn-ui:
        container_name: openvpn-ui
-       image: d3vilh/openvpn-ui:latest
+       image: local/openvpn-ui:latest
        environment:
            - OPENVPN_ADMIN_USERNAME={{ ovpnui_user }}
            - OPENVPN_ADMIN_PASSWORD={{ ovpnui_password }}
@@ -85,10 +155,13 @@ It includes all the files in its main directory, as well.
 ```
 ---
 
+
 You can also couple OpenVPN-UI with recommended [d3vilh/openvpn-server](https://github.com/d3vilh/openvpn-server) image and here is updated `docker-compose.yml` for it:
+
 
 ```yaml
 ---
+
 version: "3.5"
 
 services:
@@ -116,7 +189,7 @@ services:
 
     openvpn-ui:
        container_name: openvpn-ui
-       image: d3vilh/openvpn-ui:latest
+       image: local/openvpn-ui:latest
        environment:
            - OPENVPN_ADMIN_USERNAME=admin
            - OPENVPN_ADMIN_PASSWORD=gagaZush
@@ -191,36 +264,36 @@ iptables -A FORWARD -d 10.0.70.77 -s 10.0.70.88 -j DROP
 
 Run the OpenVPN-UI image
 ```shell
-docker run \
--v /home/pi/openvpn:/etc/openvpn \
--v /home/pi/openvpn/db:/opt/openvpn-ui/db \
--v /home/pi/openvpn/pki:/usr/share/easy-rsa/pki \
--v /home/pi/openvpn/log:/var/log/openvpn \
--v /var/run/docker.sock:/var/run/docker.sock \
+docker run \\
+-v /home/pi/openvpn:/etc/openvpn \\
+-v /home/pi/openvpn/db:/opt/openvpn-ui/db \\
+-v /home/pi/openvpn/pki:/usr/share/easy-rsa/pki \\
+-v /home/pi/openvpn/log:/var/log/openvpn \\
+-v /var/run/docker.sock:/var/run/docker.sock \\
 -e OPENVPN_ADMIN_USERNAME='admin' \
 -e OPENVPN_ADMIN_PASSWORD='gagaZush' \
--p 8080:8080/tcp \
---privileged d3vilh/openvpn-ui:latest
+-p 8080:8080/tcp \\
+--privileged local/openvpn-ui:latest
 ```
 
 Run the OpenVPN Server image:
 ```shell
-git clone https://github.com/d3vilh/openvpn-server ~/openvpn-server && \
-cd ~/openvpn-server/ && \
-docker run  --interactive --tty --rm \
-  --name=openvpn-server \
-  --cap-add=NET_ADMIN \
-  -p 1194:1194/udp \
-  -e TRUST_SUB=10.0.70.0/24 \
-  -e GUEST_SUB=10.0.71.0/24 \
-  -e HOME_SUB=192.168.88.0/24 \
-  -v ./pki:/etc/openvpn/pki \
-  -v ./clients:/etc/openvpn/clients \
-  -v ./config:/etc/openvpn/config \
-  -v ./staticclients:/etc/openvpn/staticclients \
-  -v ./log:/var/log/openvpn \
-  -v ./fw-rules.sh:/opt/app/fw-rules.sh \
-  -v ./server.conf:/etc/openvpn/server.conf \
+git clone https://github.com/d3vilh/openvpn-server ~/openvpn-server && \\
+cd ~/openvpn-server/ && \\
+docker run  --interactive --tty --rm \\
+  --name=openvpn-server \\
+  --cap-add=NET_ADMIN \\
+  -p 1194:1194/udp \\
+  -e TRUST_SUB=10.0.70.0/24 \\
+  -e GUEST_SUB=10.0.71.0/24 \\
+  -e HOME_SUB=192.168.88.0/24 \\
+  -v ./pki:/etc/openvpn/pki \\
+  -v ./clients:/etc/openvpn/clients \\
+  -v ./config:/etc/openvpn/config \\
+  -v ./staticclients:/etc/openvpn/staticclients \\
+  -v ./log:/var/log/openvpn \\
+  -v ./fw-rules.sh:/opt/app/fw-rules.sh \\
+  -v ./server.conf:/etc/openvpn/server.conf \\
   --privileged d3vilh/openvpn-server:latest
 ```
   </details>
@@ -251,9 +324,9 @@ go version
 ##### Building the image
 To build the OpenVPN-UI image:
 ```shell
-cd build; ./build_openvpn-ui.sh
+cd build; ./build.sh
 ```
-The new image will have `openvpn-ui` name.
+The new image will have `local/openvpn-ui` name.
 
   </details>
 
@@ -265,7 +338,7 @@ The new image will have `openvpn-ui` name.
 If you have your OpenVPN server up and running on the same host, you can install OpenVPN-UI as standalone application.
 For this you need to have GoLang installed on your host to build all the necessary binaries on the server itself.
 
-To make installation easier, version 0.9.5 now includes a [`standalone-install.sh`](https://github.com/d3vilh/openvpn-ui/blob/e2f452d2872a022147f8c58213fa4306f61e65e8/build/standalone-install.sh) script. This script helps you step by step, starting with downloading and installing GoLang, and ending with building the binaries.
+To make installation easier, version 0.9.5 now includes a [`standalone-install.sh`](build/standalone-install.sh) script. This script helps you step by step, starting with downloading and installing GoLang, and ending with building the binaries.
 
 At the moment script supports Debian based systems only.
 
@@ -278,13 +351,13 @@ Golang version 1.21 is not installed.
 Would you like to install it? (y/n) y
 --2024-02-20 16:37:47--  https://golang.org/dl/go1.21.5.linux-amd64.tar.gz
 go1.21.5.linux-amd64.tar.gz      100%[========================================================>]  63.53M  3.01MB/s    in 20s
-2024-02-20 16:38:08 (3.23 MB/s) - 'go1.21.5.linux-amd64.tar.gz' saved [66618285/66618285]
+2024/02/20 16:38:08 (3.23 MB/s) - 'go1.21.5.linux-amd64.tar.gz' saved [66618285/66618285]
 Would you like to run apt-get update? (y/n) y
 Updating current environment with apt-get update
 [sudo] password for superdude:
 No VM guests are running outdated hypervisor (qemu) binaries on this host.
 Would you like to download all necessary Go modules? (y/n) y
-Downloading all Go modules (go mod download)
+Downloading all Go modules
 Would you like to install Beego v2? (y/n) y
 Installing BeeGo v2
 go: downloading github.com/beego/bee/v2 v2.0.2-0.20230830024958-01d397161933
@@ -294,16 +367,16 @@ Installing OpenVPN-UI and qrencode
 Cloning qrencode into build directory
 Cloning into 'qrencode'...
 remote: Enumerating objects: 35, done.
-Resolving deltas: 100% (8/8), done.
+Resolving deltas: 100% (8/8, done.
 Building and packing OpenVPN-UI
 2024/02/20 17:15:07 INFO     ▶ 0001 Getting bee latest version...
 2024/02/20 17:15:08 INFO     ▶ 0002 Your bee are up to date
 ______
-| ___ \
-| |_/ /  ___   ___
-| ___ \ / _ \ / _ \
-| |_/ /|  __/|  __/
-\____/  \___| \___| v2.1.0
+|| ___ \\
+|| |_/ /  ___   ___
+|| ___ \\ / _ \\ / _ \\
+|| |_/ /|  __/|  __/
+\\____/ \\___| \\___| v2.1.0
 2024/02/20 17:20:55 SUCCESS  ▶ 0004 Build Successful!
 2024/02/20 17:21:02 SUCCESS  ▶ 0009 Application packed!
 Building qrencode
@@ -346,7 +419,7 @@ unset OPENVPN_ADMIN_PASSWORD
 
 ### Upgrade to new Version
 During the installtion or upgrade process OpenVPN-UI by itself does not do any changes to your OpenVPN server configuration or PKI infrastructure. However it is recommended to perform backup of your `PKI infrastructure`, `server.conf`, `client.conf` and `data.db` before following with upgrade steps.
-
+|
   <details>
     <summary>Backup</summary>
 
@@ -377,31 +450,31 @@ To upgrade OpenVPN-UI to the latest version, you have to save old container imag
 ##### Preparation
 1. Check which OpenVPN-UI version image is currently used:
 ```shell
-docker inspect --format='{{json .Config.Labels}}' d3vilh/openvpn-ui:latest
+docker inspect --format='{{json .Config.Labels}}' local/openvpn-ui:latest
 {"maintainer":"Mr.Philipp <d3vilh@github.com>","version":"0.5"}
 ```
 > **Note**: Old container versions (below ver 0.5) does not have "version" tag.
 
 2. Tag current container image with backup tag:
 ```shell
-docker tag d3vilh/openvpn-ui:latest local/openvpn-ui:backup
+docker tag local/openvpn-ui:latest local/openvpn-ui:backup
 ```
 3. Make sure your docker-compose.yml file is up to date with **desired new version** of image. Our assumption that desired is the `latest` version:
 ```shell
 admin@aws3:~/openvpn $ cat docker-compose.yml | grep image
-       image: d3vilh/openvpn-ui:latest
+       image: local/openvpn-ui:latest
 admin@aws3:~/openvpn $
 ```
 During the next container start, docker will use image tag from this file to deploy new container.
 
 ##### Upgrade Steps
-1. Pull new image to your host. Old image will be replaced:
+1. Build new image to your host. Old image will be replaced:
 ```shell
-docker pull d3vilh/openvpn-ui:latest
+cd build && ./build.sh
 ```
-2. Confirm new image is pulled with desired version:
+2. Confirm new image is built with desired version:
 ```shell
-docker inspect --format='{{json .Config.Labels}}' d3vilh/openvpn-ui:latest
+docker inspect --format='{{json .Config.Labels}}' local/openvpn-ui:latest
 {"maintainer":"Mr.Philipp <d3vilh@github.com>","version":"0.9.4"}
 ```
 3. Stop and remove old container:
@@ -435,17 +508,17 @@ Now you need to go to `Configuration > OpenVPN Server` in OpenVPN UI webpage and
 
 Here is example of Server configuration page with new fields after the upgrade from version 0.3 to 0.9:
 
-<img src="https://raw.githubusercontent.com/d3vilh/openvpn-ui/main/docs/images/OpenVPN-UI-Upgrade.01.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
+<img src="docs/images/OpenVPN-UI-Upgrade.01.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
 
 You have to update empty fields with options from your current `server.conf` and **only then** press **`Save Config`** button.
 
 All fields to review are **marked** with <strong><span style="color:#337ab7" title="New format in this version">!</span></strong> sign:
 
-<img src="https://raw.githubusercontent.com/d3vilh/openvpn-ui/main/docs/images/OpenVPN-UI-Upgrade.02.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
+<img src="docs/images/OpenVPN-UI-Upgrade.02.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
 
 Here is how it should looks like:
 
-<img src="https://raw.githubusercontent.com/d3vilh/openvpn-ui/main/docs/images/OpenVPN-UI-Upgrade.03.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
+<img src="docs/images/OpenVPN-UI-Upgrade.03.png" alt="Openvpn-ui upgrade" width="500" border="1"/>
 
 > **Important Note!**: In version 0.6 format of some fields has been changed! Please pay attention that before saving config you have to update all the fields with new format, otherwise OpenVPN Server will not start.
 
@@ -466,7 +539,7 @@ And you are done with the upgrade process.
   | **0.3** | o_v_config        | o_v_config_log_version        | Configuration > OpenVPN Server  |
   | 0.3     | o_v_config        | o_v_config_status_log         | Configuration > OpenVPN Server  |
   | 0.3     | settings          | server_address                | moved to Configuration > OpenVPN Client |
-  | 0.3     | settings          | open_vpn_server_port          | moved to Configuration > OpenVPN Client |
+  | 0.3     | settings          | open_v_npn_server_port        | moved to Configuration > OpenVPN Client |
   | **0.4** | o_v_client_config | new table                     | Configuration > OpenVPN Client  |
   | 0.4     | easy_r_s_a_config | new table                     | Configuration > EasyRSA vars    |
   | 0.4     | settings          | easy_r_s_a_path               | Configuration > OpenVPN-UI      |
@@ -493,7 +566,7 @@ And you are done with the upgrade process.
   | **0.9.2** | user            | is_admin                      | Your username > Profile         |
   | **0.9.3** | o_v_config      | func_mode                     | Configuration > OpenVPN Server  |
   | **0.9.3** | o_v_config      | script_security               | Configuration > OpenVPN Server  |
-  | **0.9.3** | o_v_config      | user_pass_verify              | Configuration > OpenVPN Server  |    
+  | **0.9.3** | o_v_config      | user_pass_verify              | Configuration > OpenVPN Server  |   
   | **0.9.3** | o_v_client_config | func_mode                   | Configuration > OpenVPN Client  |
   | **0.9.3** | o_v_client_config | t_f_a_issuer                | Configuration > OpenVPN Client  |
   | **0.9.3** | o_v_client_config | custom_conf_one             | Configuration > OpenVPN Client  |
@@ -518,15 +591,15 @@ docker rm openvpn-ui --force
 ```
 2. Remove updated openvpn-ui image:
 ```shell
-docker image rm d3vilh/openvpn-ui:latest
+docker image rm local/openvpn-ui:latest
 ```
 3. Restore old openvpn-ui image:
 ```shell
-docker tag local/openvpn-ui:backup d3vilh/openvpn-ui:latest
+docker tag local/openvpn-ui:backup local/openvpn-ui:latest
 ```
 4. Confirm you have old image version:
 ```shell
-docker inspect --format='{{json .Config.Labels}}' d3vilh/openvpn-ui:latest
+docker inspect --format='{{json .Config.Labels}}' local/openvpn-ui:latest
 {"maintainer":"Mr.Philipp <d3vilh@github.com>","version":"0.5"}
 ```
 
@@ -562,7 +635,7 @@ Thats it you are back to the previous version.
   </details>
 
 ## Configuration
-**OpenVPN UI** can be accessed on own port (*e.g. http://localhost:8080), the default user and password is `admin/gagaZush` preconfigured in `config.yml` if you are using Raspberry-Gateway or Openvpn-aws projects. For standalone installation, you can pass your own credentials via environment variables to container (refer to [Manual installation](https://github.com/d3vilh/openvpn-ui#manual-installation)).
+**OpenVPN UI** can be accessed on own port (*e.g. http://localhost:8080), the default user and password is `admin/gagaZush` preconfigured in `config.yml` if you are using Raspberry-Gateway or Openvpn-aws projects. For standalone installation, you can pass your own credentials via environment variables to container.
 
 ### Container volume
 The container volume can be initialized by using the [d3vilh/openvpn-server](https://github.com/d3vilh/openvpn-server) image with included scripts to automatically generate everything you need on the first run:
@@ -618,7 +691,7 @@ By default [d3vilh/openvpn-server](https://github.com/d3vilh/openvpn-server) Ope
 However you can be desired to share internet over VPN with specific, Guest Clients and restrict access to your **"Private/Home"** subnet. For this scenario [d3vilh/openvpn-server](https://github.com/d3vilh/openvpn-server) `server.conf` configuration file has special `route 10.0.71.0/24` option, aka **"Guest users"** subnet.
 
 <p align="center">
-<img src="https://github.com/d3vilh/raspberry-gateway/blob/master/images/OVPN_VLANs.png" alt="OpenVPN Subnets" width="700" border="1" />
+<img src="docs/images/OVPN_VLANs.png" alt="OpenVPN Subnets" width="700" border="1" />
 </p>
 
 To assign desired subnet policy to the specific client, you have to define static IP address for the client during its profile/Certificate creation.
@@ -656,48 +729,48 @@ Check detailed subnets description on [here](https://github.com/d3vilh/openvpn-u
 All the Server and Client configuration located in Docker volume and can be easely tuned. Here are tree of volume content:
 
 ```shell
-|-- server.conf   //OpenVPN server configuration file
-|-- clients
-|   |-- your_client1.ovpn
-|-- config
-|   |-- client.conf
-|   |-- easy-rsa.vars //EasyRSA vars draft, see below real vars file.
-|-- db
-|   |-- data.db       //OpenVPN UI DB
-|-- log
-|   |-- openvpn.log
-|-- pki
-|   |-- ca.crt
-|   |-- vars          // EasyRSA real vars, used by all applications
-|   |-- certs_by_serial
-|   |   |-- your_client1_serial.pem
-|   |-- crl.pem
-|   |-- dh.pem
-|   |-- index.txt
-|   |-- ipp.txt
-|   |-- issued
-|   |   |-- server.crt
-|   |   |-- your_client1.crt
-|   |-- openssl-easyrsa.cnf
-|   |-- private
-|   |   |-- ca.key
-|   |   |-- your_client1.key
-|   |   |-- server.key
-|   |-- renewed
-|   |   |-- certs_by_serial
-|   |   |-- private_by_serial
-|   |   |-- reqs_by_serial
-|   |-- reqs
-|   |   |-- server.req
-|   |   |-- your_client1.req
-|   |-- revoked
-|   |   |-- certs_by_serial
-|   |   |-- private_by_serial
-|   |   |-- reqs_by_serial
-|   |-- safessl-easyrsa.cnf
-|   |-- serial
-|   |-- ta.key
-|-- staticclients    //Directory where stored all the satic clients configuration
+||-- server.conf   //OpenVPN server configuration file
+||-- clients
+||  |-- your_client1.ovpn
+||-- config
+||  |-- client.conf
+||  |-- easy-rsa.vars //EasyRSA vars draft, see below real vars file.
+||-- db
+||  |-- data.db       //OpenVPN UI DB
+||-- log
+||  |-- openvpn.log
+||-- pki
+||  |-- ca.crt
+||  |-- vars          // EasyRSA real vars, used by all applications
+||  |-- certs_by_serial
+||  |   |-- your_client1_serial.pem
+||  |-- crl.pem
+||  |-- dh.pem
+||  |-- index.txt
+||  |-- ipp.txt
+||  |-- issued
+||  |   |-- server.crt
+||  |   |-- your_client1.crt
+||  |-- openssl-easyrsa.cnf
+||  |-- private
+||  |   |-- ca.key
+||  |   |-- your_client1.key
+||  |   |-- server.key
+||  |-- renewed
+||  |   |-- certs_by_serial
+||  |   |-- private_by_serial
+||  |   |-- reqs_by_serial
+||  |-- reqs
+||  |   |-- server.req
+||  |   |-- your_client1.req
+||  |-- revoked
+||  |   |-- certs_by_serial
+||  |   |-- private_by_serial
+||  |   |-- reqs_by_serial
+||  |-- safessl-easyrsa.cnf
+||  |-- serial
+||  |-- ta.key
+||-- staticclients    //Directory where stored all the satic clients configuration
 ```
 
 ### Generating .OVPN client profiles
@@ -707,23 +780,23 @@ You can update external client IP and port address anytime under `"Configuration
 
 For this go to `"Configuration > OpenVPN Client"`:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ext_serv_ip1.png" alt="Configuration > Settings" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-ext_serv_ip1.png" alt="Configuration > Settings" width="350" border="1" />
 
 And then update `"Connection Address"` and `"Connection Port"` fields with your external Internet IP and Port. 
 
 To generate new Client Certificate go to `"Certificates"`, then press `"Create Certificate"` button, enter new VPN client name, complete all the rest fields and press `"Create"` to generate new Client certificate:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ext_serv_ip2.png" alt="Server Address" width="350" border="1" />  <img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-New_Client.png" alt="Create Certificate" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-ext_serv_ip2.png" alt="Server Address" width="350" border="1" />  <img src="docs/images/OpenVPN-UI-New_Client.png" alt="Create Certificate" width="350" border="1" />
 
 To download .OVPN client configuration file, press on the `Client Name` you just created:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-New_Client_download.png" alt="download OVPN" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-New_Client_download.png" alt="download OVPN" width="350" border="1" />
 
 Install [Official OpenVPN client](https://openvpn.net/vpn-client/) to your client device.
 
 Deliver .OVPN profile to the client device and import it as a FILE, then connect with new profile to enjoy your free VPN:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Palm_import.png" alt="PalmTX Import" width="350" border="1" /> <img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Palm_connected.png" alt="PalmTX Connected" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-Palm_import.png" alt="PalmTX Import" width="350" border="1" /> <img src="docs/images/OpenVPN-UI-Palm_connected.png" alt="PalmTX Connected" width="350" border="1" />
 
   </details>
 
@@ -732,7 +805,7 @@ Deliver .OVPN profile to the client device and import it as a FILE, then connect
       <summary>How to renew old client profile</summary>
 To renew certificate, go to `"Certificates"` and press `"Renew"` button for the client you would like to renew certificate for:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Cert-Renew.01.png" alt="Renew OpenVPN Certificate" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-Cert-Renew.01.png" alt="Renew OpenVPN Certificate" width="600" border="1" />
 
 Right after this step new Certificate will be genrated and it will appear as new client profile with the same Client name. At this point both client profiles will have updated Certificate when you try to download it.
 
@@ -750,11 +823,11 @@ Renewal process will not affect active VPN connections, old client will be disco
 If you would like to prevent client to use yor VPN connection, you have to revoke client certificate and restart the OpenVPN daemon.
 You can do it via OpenVPN UI `"Certificates"` menue, by pressing `"Revoke"`` amber button:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Revoke.png" alt="Revoke Certificate" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-Revoke.png" alt="Revoke Certificate" width="600" border="1" />
 
 Certificate revoke won't kill active VPN connections, you'll have to restart the service if you want the user to immediately disconnect. It can be done from the same `"Certificates"` page, by pressing Restart red button:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Restart.png" alt="OpenVPN Restart" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-Restart.png" alt="OpenVPN Restart" width="600" border="1" />
 
 You can do the same from the `"Maintenance"` page.
 
@@ -782,7 +855,7 @@ When generating 2FA-enabled certificates OpenVPN-UI will provide QR code with 2F
 
 Procedure for 2FA generation is the same as for regular certificate, but you have to use the uniq `2FA Name` in the email-kind format:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-Cert-Create.png" alt="2FA Certificate create" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-Cert-Create.png" alt="2FA Certificate create" width="600" border="1" />
 
 > **Note**: For Multifactor Authentication (MFA), you can add one more password by completing **`Passphrase`** option. 
 
@@ -792,7 +865,7 @@ When you complete all the fields, click on **`Create`** and your new 2FA Certifi
 
 Once this done, you can click on the new certificate in the `Certificates` page to see all the details including QR code for 2FA token:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-Cert-details.png" alt="2FA Certificate details" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-Cert-details.png" alt="2FA Certificate details" width="600" border="1" />
 
 You can copy or email this information directly to happy 2FA certificate owner.
   </details>
@@ -805,25 +878,25 @@ To use 2FA certificate you have to install 2FA app on your device (**Google Auth
 
 After scanning QR-code, new Authenticator profile will be created in your 2FA app with the same name as your 2FA Certificate name:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-mobi-authenticator.png" alt="2FA Authenticator" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-mobi-authenticator.png" alt="2FA Authenticator" width="350" border="1" />
 
 Then you have to download and deliver `.OVPN profile` to [OpenVPN Connect app](https://openvpn.net/client/) and open it as a file. Following window appear:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-mobi-profile-add.png" alt="2FA OpenVPN Connect profile add" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-mobi-profile-add.png" alt="2FA OpenVPN Connect profile add" width="350" border="1" />
 
 Click `Add` to add new profile to OpenVPN Connect. Then you will be asked to enter your Username. As username use `2FA Name` which you used during Certificate/profile generation (as precisely as you can. `2FA Name` is part of authentication process):
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-mobi-username.png" alt="2FA OpenVPN Connect profile username" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-mobi-username.png" alt="2FA OpenVPN Connect profile username" width="350" border="1" />
 
 When you'll be prompted to Enter the password, you have to enter your 2FA token from your 2FA app:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-mobi-password.png" alt="2FA OpenVPN Connect profile 2FA password" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-mobi-password.png" alt="2FA OpenVPN Connect profile 2FA password" width="350" border="1" />
 
 Connection will be suceeded if you entered `2FA Name` and 2FA token correctly.
 
 For MFA authentication you can use optional `Passphrase` when generating new Client certificate, to protect your 2FA token with additional password. In this case you have to enter your `Passphrase` as a `Private Key Password` and 2FA token as `Password`: 
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-2FA-mobi-password-cert.png" alt="2FA OpenVPN Connect profile 2FA and Certificate passwords" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-2FA-mobi-password-cert.png" alt="2FA OpenVPN Connect profile 2FA and Certificate passwords" width="350" border="1" />
 
   </details>
 
@@ -852,56 +925,54 @@ You can create and delete users with different privileges - Administrators or re
 
 This functionality available via `"Users Profiles"` page:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ProfileAdmin.png" alt="Username > Profile" width="350" border="1" />
+<img src="docs/images/OpenVPN-UI-ProfileAdmin.png" alt="Username > Profile" width="350" border="1" />
 
 
 Then, if your user have enough privilegies you can Create new profile or manage profiles of other users:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ProfileCreate.png" alt="New OpenVPN UI Profile creation" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-ProfileCreate.png" alt="New OpenVPN UI Profile creation" width="600" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ProfileManage.png" alt="OpenVPN UI Profiles management" width="600" border="1" />
+<img src="docs/images/OpenVPN-UI-ProfileManage.png" alt="OpenVPN UI Profiles management" width="600" border="1" />
 
 </details>
 
 ### Screenshots:
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Login.png" alt="OpenVPN-UI Login screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Login.png" alt="OpenVPN-UI Login screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Home.png" alt="OpenVPN-UI Home screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Home.png" alt="OpenVPN-UI Home screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Certs.png" alt="OpenVPN-UI Certificates screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Certs.png" alt="OpenVPN-UI Certificates screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Create-Cert.png" alt="OpenVPN-UI Create Certificate screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Create-Cert.png" alt="OpenVPN-UI Create Certificate screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Certs-Details-Expire.png" alt="OpenVPN-UI Expire Certificate details" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Certs-Details-Expire.png" alt="OpenVPN-UI Expire Certificate details" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Certs-Details_OK.png" alt="OpenVPN-UI OK Certificate details" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Certs-Details_OK.png" alt="OpenVPN-UI OK Certificate details" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-EasyRsaVars.png" alt="OpenVPN-UI EasyRSA vars screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-EasyRsaVars.png" alt="OpenVPN-UI EasyRSA vars screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-EasyRsaVars-View.png" alt="OpenVPN-UI EasyRSA vars config view screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-EasyRsaVars-View.png" alt="OpenVPN-UI EasyRSA vars config view screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Maintenance.png" alt="OpenVPN-UI Maintenance screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Maintenance.png" alt="OpenVPN-UI Maintenance screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Server-config.png" alt="OpenVPN-UI Server Configuration screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Server-config.png" alt="OpenVPN-UI Server Configuration screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Server-config-edit.png" alt="OpenVPN-UI Server Configuration edit screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Server-config-edit.png" alt="OpenVPN-UI Server Configuration edit screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ClientConf.png" alt="OpenVPN-UI Client Configuration screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-ClientConf.png" alt="OpenVPN-UI Client Configuration screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Config.png" alt="OpenVPN-UI Configuration screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Config.png" alt="OpenVPN-UI Configuration screen" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Profile.png" alt="OpenVPN-UI User Profile" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Profile.png" alt="OpenVPN-UI User Profile" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ProfileCreate.png" alt="New OpenVPN UI Profile creation" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-ProfileCreate.png" alt="New OpenVPN UI Profile creation" width="1000" border="1" />
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-ProfileManage.png" alt="OpenVPN UI Profiles management" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-ProfileManage.png" alt="OpenVPN UI Profiles management" width="1000" border="1" />
 
 
-<img src="https://github.com/d3vilh/openvpn-ui/blob/main/docs/images/OpenVPN-UI-Logs.png" alt="OpenVPN-UI Logs screen" width="1000" border="1" />
+<img src="docs/images/OpenVPN-UI-Logs.png" alt="OpenVPN-UI Logs screen" width="1000" border="1" />
 
 ## Дякую and Kudos to the initiator of this project
 
 Kudos to @adamwalach for development of the original [OpenVPN-WEB-UI](https://github.com/adamwalach/openvpn-web-ui) project which was used as solid foundation for OpenVPN UI.
-
-<a href="https://www.buymeacoffee.com/d3vilh" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="51" width="217"></a>
