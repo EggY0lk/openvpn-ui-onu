@@ -271,20 +271,22 @@ func (c *CertificatesController) saveClientConfig(keysPath string, name string) 
 	if err != nil {
 		return "", err
 	}
-	cfg.Ca, err = pemBlockOnly(ca, "ca certificate")
+	caPEM, err := pemBlockOnly(ca, "ca certificate")
 	if err != nil {
 		return "", err
 	}
+	cfg.Ca = string(caPEM)
 
 	// client cert
 	cert, err := os.ReadFile(filepath.Join(keysPath, name+".crt"))
 	if err != nil {
 		return "", err
 	}
-	cfg.Cert, err = pemBlockOnly(cert, "client certificate")
+	certPEM, err := pemBlockOnly(cert, "client certificate")
 	if err != nil {
 		return "", err
 	}
+	cfg.Cert = string(certPEM)
 
 	// client key
 	keysPathKey := filepath.Join(state.GlobalCfg.OVConfigPath, "pki/private")
@@ -292,10 +294,11 @@ func (c *CertificatesController) saveClientConfig(keysPath string, name string) 
 	if err != nil {
 		return "", err
 	}
-	cfg.Key, err = normalizePrivateKey(key)
+	keyPEM, err := normalizePrivateKey(key)
 	if err != nil {
 		return "", err
 	}
+	cfg.Key = string(keyPEM)
 
 	// tls-crypt from server config TLSControlChannel
 	serverConfig := models.OVConfig{Profile: "default"}
